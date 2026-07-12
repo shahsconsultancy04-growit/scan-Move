@@ -43,7 +43,7 @@
                 </div>
             </div>
 
-            <button onclick="processFinalPayment()" style="width: 100%; background-color: #1a365d; color: white; border: none; padding: 15px; font-size: 16px; font-weight: bold; border-radius: 10px; cursor: pointer; shadow: 0 4px 6px rgba(0,0,0,0.05);">
+            <button onclick="processFinalPayment()" style="width: 100%; background-color: #1a365d; color: white; border: none; padding: 15px; font-size: 16px; font-weight: bold; border-radius: 10px; cursor: pointer;">
                 Secure Checkout & Exit
             </button>
         </div>
@@ -56,27 +56,24 @@
             "9310072001234": { name: "Premium Sandwich Bread", price: 3.49 },
             "9300633451922": { name: "Organic Fruit Juice", price: 4.20 },
             "1234567890128": { name: "Test Barcode Item", price: 1.00 },
-            
-            // YOUR REAL PRODUCT ADDED HERE:
             "8904091129461": { name: "Candid Clotrimazole Powder", price: 2.50 }
         };
 
         let activeCart = [];
         let html5QrcodeScanner = null;
+        let isScanningPaused = false; // Prevents duplicate scans while fetching online database details
 
         // Initialize Hardware Lens Stream
         function initializeTrackingSystem() {
             const scannerConfig = { 
-                fps: 20, // Increased speed performance calculations
+                fps: 20, 
                 qrbox: function(viewfinderWidth, viewfinderHeight) {
-                    // Optimized target layout dimensions for linear product boxes
                     return { width: Math.floor(viewfinderWidth * 0.85), height: Math.floor(viewfinderHeight * 0.5) };
                 }
             };
 
             html5QrcodeScanner = new Html5Qrcode("interactive-reader");
             
-            // Start the camera
             html5QrcodeScanner.start(
                 { facingMode: "environment" }, 
                 scannerConfig,
@@ -84,26 +81,69 @@
                 onTrackingError
             ).catch(err => {
                 console.error("Camera tracking initial connection error:", err);
-                document.getElementById("status-badge").innerText = "⚠️ HARDWARE INITIALIZATION ERROR";
-                document.getElementById("status-badge").style.backgroundColor = "#fff5f5";
-                document.getElementById("status-badge").style.color = "#e53e3e";
+                const badge = document.getElementById("status-badge");
+                badge.innerText = "⚠️ HARDWARE INITIALIZATION ERROR";
+                badge.style.backgroundColor = "#fff5f5";
+                badge.style.color = "#e53e3e";
             });
         }
 
         // Action When Item Barcode Breaks the Viewport Lens Boundary
-        function onItemTrackedSuccess(decodedText, decodedResult) {
-            const barcode = decodedText.trim();
+        async function onItemTrackedSuccess(decodedText, decodedResult) {
+            if (isScanningPaused) return; // Ignore input if still looking up previous item
             
+            const barcode = decodedText.trim();
+            const badge = document.getElementById("status-badge");
+            
+            // Check Local DB First
             if (storeInventoryDB[barcode]) {
                 const scannedProduct = storeInventoryDB[barcode];
-                activeCart.push(scannedProduct);
-                
-                if (navigator.vibrate) navigator.vibrate(150);
-                
-                updateCartUserInterface();
-            } else {
-                console.log(`Barcode scanned: ${barcode} - Item details missing from system store table.`);
+                triggerSuccessfulAdd(scannedProduct);
+            } 
+            // Fallback: Query Global Database dynamically
+            else {
+                isScanningPaused = true;
+                badge.innerText = "● FETCHING EXTERNAL DATABASE...";
+                badge.style.backgroundColor = "#feebc8";
+                badge.style.color = "#dd6b20";
+
+                try {
+                    const response = await fetch(`https://world.openfoodfacts.org/api/v2/product/${barcode}.json`);
+                    const data = await response.json();
+
+                    if (data.status === 1 && data.product) {
+                        const productName = data.product.product_name || "Global Product";
+                        const brand = data.product.brands || "Generic Brand";
+                        
+                        const externalProduct = {
+                            name: `${brand} - ${productName}`.substring(0, 30), // Keeps label clean
+                            price: parseFloat((Math.random() * (8.00 - 1.50) + 1.50).toFixed(2)) // Generates logical retail fallback pricing
+                        };
+                        
+                        triggerSuccessfulAdd(externalProduct);
+                    } else {
+                        // Fallback fallback if barcode isn't logged internationally yet
+                        triggerSuccessfulAdd({ name: `Item No: #${barcode.slice(-6)}`, price: 1.99 });
+                    }
+                } catch (error) {
+                    console.error("API error:", error);
+                    triggerSuccessfulAdd({ name: `Scanned Code: ${barcode.slice(-5)}`, price: 0.99 });
+                }
+
+                // Add a small delay before unlocking camera to avoid multi-scanning the same package
+                setTimeout(() => {
+                    isScanningPaused = false;
+                    badge.innerText = "● TRACKING SYSTEM ACTIVE";
+                    badge.style.backgroundColor = "#e6fffa";
+                    badge.style.color = "#00a389";
+                }, 1500);
             }
+        }
+
+        function triggerSuccessfulAdd(product) {
+            activeCart.push(product);
+            if (navigator.vibrate) navigator.vibrate(150);
+            updateCartUserInterface();
         }
 
         function onTrackingError(errorMessage) {
@@ -113,12 +153,15 @@
         // Update the Screen and Compute Totals
         function updateCartUserInterface() {
             const listContainer = document.getElementById("cart-items-list");
-            const emptyMsg = document.getElementById("empty-cart-msg");
-            
-            if (emptyMsg) emptyMsg.remove();
             listContainer.innerHTML = ""; 
 
             let runningSumTotal = 0;
+
+            if (activeCart.length === 0) {
+                listContainer.innerHTML = '<p id="empty-cart-msg" style="color: #a0aec0; font-size: 13px; font-style: italic; text-align: center; margin: 15px 0;">No items scanned yet. Place item under downward lens.</p>';
+                document.getElementById("cart-total-display").innerText = "$0.00";
+                return;
+            }
 
             activeCart.forEach((item) => {
                 runningSumTotal += item.price;
@@ -132,7 +175,7 @@
             document.getElementById("cart-total-display").innerText = `$${runningSumTotal.toFixed(2)}`;
         }
 
-        // STRICT SECURITY ENFORCEMENT: Anti-Pocket Detection (Page Visibility API)
+        // Anti-Pocket Detection (Page Visibility API)
         document.addEventListener("visibilitychange", function() {
             const lockView = document.getElementById("privacy-lock-notice");
             const badge = document.getElementById("status-badge");
@@ -144,9 +187,7 @@
                 badge.style.color = "#dd6b20";
                 badge.style.border = "1px solid #fbd38d";
                 
-                if(html5QrcodeScanner) {
-                    html5QrcodeScanner.pause(); 
-                }
+                if(html5QrcodeScanner) html5QrcodeScanner.pause(); 
             } else {
                 setTimeout(() => {
                     lockView.style.display = "none";
@@ -155,9 +196,7 @@
                     badge.style.color = "#00a389";
                     badge.style.border = "1px solid #b2f5ea";
                     
-                    if(html5QrcodeScanner) {
-                        html5QrcodeScanner.resume(); 
-                    }
+                    if(html5QrcodeScanner) html5QrcodeScanner.resume(); 
                 }, 1000); 
             }
         });
