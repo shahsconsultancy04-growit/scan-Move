@@ -29,7 +29,7 @@
 
             <div>
                 <h3 style="color: #2d3748; font-size: 15px; margin: 0 0 10px 0; border-bottom: 2px solid #edf2f7; padding-bottom: 6px;">Active Cart Items</h3>
-                <div id="cart-items-list" style="max-height: 180px; overflow-y: auto; margin-bottom: 15px;">
+                <div id="cart-items-list" style="max-height: 220px; overflow-y: auto; margin-bottom: 15px;">
                     <p id="empty-cart-msg" style="color: #a0aec0; font-size: 13px; font-style: italic; text-align: center; margin: 15px 0;">No items scanned yet. Place item under downward lens.</p>
                 </div>
             </div>
@@ -65,12 +65,12 @@
     </div>
 
     <script>
-        // Local Mock Inventory Database Cache with weight details included
+        // Stable local catalog setup
         const storeInventoryDB = {
-            "9310072001234": { name: "Premium Sandwich Bread", weight: "400g", price: 45.00 },
-            "9300633451922": { name: "Organic Fruit Juice", weight: "1L", price: 120.00 },
-            "1234567890128": { name: "Test Barcode Item", weight: "100g", price: 10.00 },
-            "8904091129461": { name: "Candid Powder", weight: "100g", price: 145.00 }
+            "9310072001234": { id: "9310072001234", name: "Premium Sandwich Bread", weight: "400g", price: 45.00 },
+            "9300633451922": { id: "9300633451922", name: "Organic Fruit Juice", weight: "1L", price: 120.00 },
+            "1234567890128": { id: "1234567890128", name: "Test Barcode Item", weight: "100g", price: 10.00 },
+            "8904091129461": { id: "8904091129461", name: "Candid Powder", weight: "100g", price: 145.00 }
         };
 
         let activeCart = [];
@@ -108,8 +108,18 @@
             const barcode = decodedText.trim();
             const badge = document.getElementById("status-badge");
             
+            // Check if product is already logged inside active cart structure to increment instead of duplication
+            const existingProductIndex = activeCart.findIndex(item => item.id === barcode);
+            if (existingProductIndex !== -1) {
+                activeCart[existingProductIndex].quantity += 1;
+                if (navigator.vibrate) navigator.vibrate(150);
+                updateCartUserInterface();
+                return;
+            }
+
             if (storeInventoryDB[barcode]) {
-                triggerSuccessfulAdd(storeInventoryDB[barcode]);
+                const productCopy = { ...storeInventoryDB[barcode], quantity: 1 };
+                triggerSuccessfulAdd(productCopy);
             } 
             else {
                 isScanningPaused = true;
@@ -124,22 +134,23 @@
                     if (data.status === 1 && data.product) {
                         const productName = data.product.product_name || "Global Product";
                         const brand = data.product.brands || "Generic Brand";
-                        // Fetching the item weight directly from the global database fields
                         const weight = data.product.quantity || "N/A"; 
                         
                         const externalProduct = {
-                            name: `${brand} - ${productName}`.substring(0, 25),
+                            id: barcode,
+                            name: `${brand} - ${productName}`.substring(0, 22),
                             weight: weight,
-                            price: Math.floor(Math.random() * (150 - 30) + 30) // logical INR fallback range
+                            price: 40.00, // FIXED STABLE INR PRICE FOR EXTERNAL GLOBAL PRODUCTS
+                            quantity: 1
                         };
                         
                         triggerSuccessfulAdd(externalProduct);
                     } else {
-                        triggerSuccessfulAdd({ name: `Item No: #${barcode.slice(-5)}`, weight: "N/A", price: 50.00 });
+                        triggerSuccessfulAdd({ id: barcode, name: `Item No: #${barcode.slice(-5)}`, weight: "N/A", price: 40.00, quantity: 1 });
                     }
                 } catch (error) {
                     console.error("API error:", error);
-                    triggerSuccessfulAdd({ name: `Scanned Code: ${barcode.slice(-4)}`, weight: "N/A", price: 20.00 });
+                    triggerSuccessfulAdd({ id: barcode, name: `Scanned Code: ${barcode.slice(-4)}`, weight: "N/A", price: 40.00, quantity: 1 });
                 }
 
                 setTimeout(() => {
@@ -161,6 +172,24 @@
 
         function onTrackingError(errorMessage) {}
 
+        // Plus and Minus Quantity Adjuster functions
+        function changeQuantity(productId, delta) {
+            const productIndex = activeCart.findIndex(item => item.id === productId);
+            if (productIndex === -1) return;
+
+            activeCart[productIndex].quantity += delta;
+
+            // Remove item entirely if quantity drops below 1
+            if (activeCart[productIndex].quantity <= 0) {
+                activeCart.splice(productIndex, 1);
+            }
+
+            updateCartUserInterface();
+            if (isReviewMode) {
+                renderReviewTable();
+            }
+        }
+
         function updateCartUserInterface() {
             const listContainer = document.getElementById("cart-items-list");
             listContainer.innerHTML = ""; 
@@ -174,18 +203,65 @@
             }
 
             activeCart.forEach((item) => {
-                runningSumTotal += item.price;
+                const totalItemPrice = item.price * item.quantity;
+                runningSumTotal += totalItemPrice;
+                
                 const itemRow = document.createElement("div");
-                itemRow.style.cssText = "display: flex; justify-content: space-between; margin-bottom: 8px; font-size: 13px; color: #4a5568; background: #f7fafc; padding: 6px 10px; border-radius: 6px; border-left: 3px solid #2b6cb0;";
-                // Added weight directly to the inline mini UI view
-                itemRow.innerHTML = `<span>🛒 ${item.name} (${item.weight})</span><span style="font-weight: bold; color: #2d3748;">₹${item.price.toFixed(2)}</span>`;
+                itemRow.style.cssText = "display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; font-size: 13px; color: #4a5568; background: #f7fafc; padding: 6px 10px; border-radius: 6px; border-left: 3px solid #2b6cb0;";
+                
+                itemRow.innerHTML = `
+                    <div style="display: flex; flex-direction: column;">
+                        <span style="font-weight: bold; color: #2d3748;">🛒 ${item.name} (${item.weight})</span>
+                        <span style="font-size: 11px; color: #718096; margin-top: 2px;">Rate: ₹${item.price.toFixed(2)} x ${item.quantity}</span>
+                    </div>
+                    <div style="display: flex; align-items: center; gap: 8px;">
+                        <button onclick="changeQuantity('${item.id}', -1)" style="background: #e2e8f0; border: none; font-weight: bold; border-radius: 4px; padding: 2px 8px; cursor: pointer; color: #4a5568;">-</button>
+                        <span style="font-weight: bold; font-size: 14px; min-width: 15px; text-align: center;">${item.quantity}</span>
+                        <button onclick="changeQuantity('${item.id}', 1)" style="background: #2b6cb0; border: none; font-weight: bold; border-radius: 4px; padding: 2px 8px; cursor: pointer; color: white;">+</button>
+                        <span style="font-weight: bold; color: #1a365d; margin-left: 5px; min-width: 60px; text-align: right;">₹${totalItemPrice.toFixed(2)}</span>
+                    </div>
+                `;
                 listContainer.appendChild(itemRow);
             });
 
             document.getElementById("cart-total-display").innerText = `₹${runningSumTotal.toFixed(2)}`;
         }
 
-        // SWITCH VIEW OPERATION: Move to File Recheck Page
+        // Generate full-page structural review content matrices
+        function renderReviewTable() {
+            const reviewContainer = document.getElementById("review-items-table");
+            reviewContainer.innerHTML = "";
+
+            if (activeCart.length === 0) {
+                reviewContainer.innerHTML = '<p style="color: #a0aec0; font-size: 13px; font-style: italic; text-align: center; margin: 15px 0;">No items in cart balance. Please return to scanner.</p>';
+                return;
+            }
+
+            const tableHeader = document.createElement("div");
+            tableHeader.style.cssText = "display: flex; justify-content: space-between; font-weight: bold; font-size: 12px; color: #718096; padding-bottom: 8px; border-bottom: 1px solid #e2e8f0; margin-bottom: 8px;";
+            tableHeader.innerHTML = "<span>PRODUCT NAME & WEIGHT</span><span style='margin-right: 40px;'>QUANTITY</span><span>RATE</span>";
+            reviewContainer.appendChild(tableHeader);
+
+            activeCart.forEach((item, index) => {
+                const totalItemPrice = item.price * item.quantity;
+                const row = document.createElement("div");
+                row.style.cssText = "display: flex; justify-content: space-between; align-items: center; padding: 8px 0; border-bottom: 1px solid #edf2f7; font-size: 13px;";
+                row.innerHTML = `
+                    <div style="display: flex; flex-direction: column; max-width: 160px;">
+                        <span style="font-weight: bold; color: #2d3748;">${index + 1}. ${item.name}</span>
+                        <span style="font-size: 11px; color: #718096; margin-top: 2px;">📦 Weight: ${item.weight}</span>
+                    </div>
+                    <div style="display: flex; align-items: center; gap: 6px;">
+                        <button onclick="changeQuantity('${item.id}', -1)" style="background: #e2e8f0; border: none; font-weight: bold; border-radius: 4px; padding: 1px 6px; cursor: pointer; color: #4a5568;">-</button>
+                        <span style="font-weight: bold; min-width: 12px; text-align: center;">${item.quantity}</span>
+                        <button onclick="changeQuantity('${item.id}', 1)" style="background: #2b6cb0; border: none; font-weight: bold; border-radius: 4px; padding: 1px 6px; cursor: pointer; color: white;">+</button>
+                    </div>
+                    <span style="font-weight: bold; color: #1a365d; min-width: 60px; text-align: right;">₹${totalItemPrice.toFixed(2)}</span>
+                `;
+                reviewContainer.appendChild(row);
+            });
+        }
+
         function goToReviewPage() {
             if (activeCart.length === 0) {
                 alert("Your cart basket container is empty. Scan products before final processing.");
@@ -193,47 +269,19 @@
             }
 
             isReviewMode = true;
-            
-            // Turn off camera hardware loop to save battery during review stage
-            if (html5QrcodeScanner) {
-                html5QrcodeScanner.pause();
-            }
+            if (html5QrcodeScanner) html5QrcodeScanner.pause();
 
-            // Hide Camera Scanner Panel and display the Custom Review List
             document.getElementById("scanner-view").style.display = "none";
             document.getElementById("review-view").style.display = "flex";
 
-            // Compile all items structurally into a clean check matrix
-            const reviewContainer = document.getElementById("review-items-table");
-            reviewContainer.innerHTML = "";
+            renderReviewTable();
 
-            // Header labels
-            const tableHeader = document.createElement("div");
-            tableHeader.style.cssText = "display: flex; justify-content: space-between; font-weight: bold; font-size: 12px; color: #718096; padding-bottom: 8px; border-bottom: 1px solid #e2e8f0; margin-bottom: 8px;";
-            tableHeader.innerHTML = "<span>PRODUCT NAME & WEIGHT</span><span>RATE</span>";
-            reviewContainer.appendChild(tableHeader);
-
-            activeCart.forEach((item, index) => {
-                const row = document.createElement("div");
-                row.style.cssText = "display: flex; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid #edf2f7; font-size: 14px;";
-                row.innerHTML = `
-                    <div style="display: flex; flex-direction: column;">
-                        <span style="font-weight: bold; color: #2d3748;">${index + 1}. ${item.name}</span>
-                        <span style="font-size: 12px; color: #4a5568; margin-top: 2px;">📦 Weight: ${item.weight}</span>
-                    </div>
-                    <span style="font-weight: bold; color: #1a365d; align-self: center;">₹${item.price.toFixed(2)}</span>
-                `;
-                reviewContainer.appendChild(row);
-            });
-
-            // Re-bind Action button behavior to clear into final payment gateway processing execution
             const ActionButton = document.getElementById("main-action-btn");
             ActionButton.innerText = "Confirm & Make Payment";
             ActionButton.style.backgroundColor = "#00a389"; 
             ActionButton.setAttribute("onclick", "processFinalPayment()");
         }
 
-        // NAVIGATE BACK TO SCAN STATE
         function backToScanner() {
             isReviewMode = false;
             isScanningPaused = false;
@@ -241,10 +289,7 @@
             document.getElementById("review-view").style.display = "none";
             document.getElementById("scanner-view").style.display = "block";
 
-            // Restart hardware streaming lens loops safely
-            if (html5QrcodeScanner) {
-                html5QrcodeScanner.resume();
-            }
+            if (html5QrcodeScanner) html5QrcodeScanner.resume();
 
             const ActionButton = document.getElementById("main-action-btn");
             ActionButton.innerText = "Review Items & Checkout";
@@ -255,12 +300,13 @@
             badge.innerText = "● TRACKING SYSTEM ACTIVE";
             badge.style.backgroundColor = "#e6fffa";
             badge.style.color = "#00a389";
+            
+            updateCartUserInterface();
         }
 
         // Anti-Pocket Detection 
         document.addEventListener("visibilitychange", function() {
-            if (isReviewMode) return; // ignore tracking locks if reviewing inventory lists
-            
+            if (isReviewMode) return; 
             const lockView = document.getElementById("privacy-lock-notice");
             const badge = document.getElementById("status-badge");
 
@@ -269,7 +315,6 @@
                 badge.innerText = "● TRACKING SUSPENDED (SCREEN HIDDEN)";
                 badge.style.backgroundColor = "#feebc8";
                 badge.style.color = "#dd6b20";
-                
                 if(html5QrcodeScanner) html5QrcodeScanner.pause(); 
             } else {
                 setTimeout(() => {
