@@ -10,7 +10,7 @@
 
     <div style="background-color: white; width: 100%; max-width: 400px; border-radius: 16px; box-shadow: 0 4px 12px rgba(0,0,0,0.1); padding: 20px; box-sizing: border-box; min-height: 90vh; display: flex; flex-direction: column; justify-content: space-between;">
         
-        <div>
+        <div id="scanner-view">
             <div style="text-align: center; margin-bottom: 15px;">
                 <h2 style="color: #1a365d; margin: 0 0 5px 0; font-size: 20px; text-transform: uppercase; letter-spacing: 1px;">Core Web Tracker</h2>
                 <div id="status-badge" style="display: inline-block; background-color: #e6fffa; color: #00a389; padding: 4px 12px; border-radius: 20px; font-size: 11px; font-weight: bold; border: 1px solid #b2f5ea; transition: 0.3s;">
@@ -29,41 +29,55 @@
 
             <div>
                 <h3 style="color: #2d3748; font-size: 15px; margin: 0 0 10px 0; border-bottom: 2px solid #edf2f7; padding-bottom: 6px;">Active Cart Items</h3>
-                <div id="cart-items-list" style="max-height: 150px; overflow-y: auto; margin-bottom: 15px;">
+                <div id="cart-items-list" style="max-height: 180px; overflow-y: auto; margin-bottom: 15px;">
                     <p id="empty-cart-msg" style="color: #a0aec0; font-size: 13px; font-style: italic; text-align: center; margin: 15px 0;">No items scanned yet. Place item under downward lens.</p>
                 </div>
             </div>
+        </div>
+
+        <div id="review-view" style="display: none; flex-direction: column; flex-grow: 1;">
+            <div style="text-align: center; margin-bottom: 15px;">
+                <h2 style="color: #1a365d; margin: 0 0 5px 0; font-size: 20px; letter-spacing: 1px;">REVIEW YOUR BASKET</h2>
+                <p style="font-size: 13px; color: #718096; margin: 0;">Verify item weights and rates before final exit.</p>
+            </div>
+            
+            <div id="review-items-table" style="flex-grow: 1; min-height: 250px; max-height: 350px; overflow-y: auto; background: #f7fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 10px; margin-bottom: 15px;">
+                </div>
+
+            <button onclick="backToScanner()" style="width: 100%; background-color: #718096; color: white; border: none; padding: 10px; font-size: 14px; font-weight: bold; border-radius: 8px; cursor: pointer; margin-bottom: 10px;">
+                ← Add More Items (Scan)
+            </button>
         </div>
 
         <div>
             <div style="background-color: #f7fafc; padding: 15px; border-radius: 10px; margin-bottom: 15px; border: 1px solid #e2e8f0;">
                 <div style="display: flex; justify-content: space-between; align-items: center;">
                     <span style="font-size: 13px; color: #718096; font-weight: bold; letter-spacing: 0.5px;">RUNNING TOTAL:</span>
-                    <span id="cart-total-display" style="font-size: 26px; color: #2b6cb0; font-weight: bold;">$0.00</span>
+                    <span id="cart-total-display" style="font-size: 26px; color: #2b6cb0; font-weight: bold;">₹0.00</span>
                 </div>
             </div>
 
-            <button onclick="processFinalPayment()" style="width: 100%; background-color: #1a365d; color: white; border: none; padding: 15px; font-size: 16px; font-weight: bold; border-radius: 10px; cursor: pointer;">
-                Secure Checkout & Exit
+            <button id="main-action-btn" onclick="goToReviewPage()" style="width: 100%; background-color: #1a365d; color: white; border: none; padding: 15px; font-size: 16px; font-weight: bold; border-radius: 10px; cursor: pointer;">
+                Review Items & Checkout
             </button>
         </div>
 
     </div>
 
     <script>
-        // Local Mock Inventory Database Cache
+        // Local Mock Inventory Database Cache with weight details included
         const storeInventoryDB = {
-            "9310072001234": { name: "Premium Sandwich Bread", price: 3.49 },
-            "9300633451922": { name: "Organic Fruit Juice", price: 4.20 },
-            "1234567890128": { name: "Test Barcode Item", price: 1.00 },
-            "8904091129461": { name: "Candid Clotrimazole Powder", price: 2.50 }
+            "9310072001234": { name: "Premium Sandwich Bread", weight: "400g", price: 45.00 },
+            "9300633451922": { name: "Organic Fruit Juice", weight: "1L", price: 120.00 },
+            "1234567890128": { name: "Test Barcode Item", weight: "100g", price: 10.00 },
+            "8904091129461": { name: "Candid Powder", weight: "100g", price: 145.00 }
         };
 
         let activeCart = [];
         let html5QrcodeScanner = null;
-        let isScanningPaused = false; // Prevents duplicate scans while fetching online database details
+        let isScanningPaused = false;
+        let isReviewMode = false;
 
-        // Initialize Hardware Lens Stream
         function initializeTrackingSystem() {
             const scannerConfig = { 
                 fps: 20, 
@@ -80,7 +94,7 @@
                 onItemTrackedSuccess,
                 onTrackingError
             ).catch(err => {
-                console.error("Camera tracking initial connection error:", err);
+                console.error("Camera connection error:", err);
                 const badge = document.getElementById("status-badge");
                 badge.innerText = "⚠️ HARDWARE INITIALIZATION ERROR";
                 badge.style.backgroundColor = "#fff5f5";
@@ -88,19 +102,15 @@
             });
         }
 
-        // Action When Item Barcode Breaks the Viewport Lens Boundary
         async function onItemTrackedSuccess(decodedText, decodedResult) {
-            if (isScanningPaused) return; // Ignore input if still looking up previous item
+            if (isScanningPaused || isReviewMode) return; 
             
             const barcode = decodedText.trim();
             const badge = document.getElementById("status-badge");
             
-            // Check Local DB First
             if (storeInventoryDB[barcode]) {
-                const scannedProduct = storeInventoryDB[barcode];
-                triggerSuccessfulAdd(scannedProduct);
+                triggerSuccessfulAdd(storeInventoryDB[barcode]);
             } 
-            // Fallback: Query Global Database dynamically
             else {
                 isScanningPaused = true;
                 badge.innerText = "● FETCHING EXTERNAL DATABASE...";
@@ -114,28 +124,31 @@
                     if (data.status === 1 && data.product) {
                         const productName = data.product.product_name || "Global Product";
                         const brand = data.product.brands || "Generic Brand";
+                        // Fetching the item weight directly from the global database fields
+                        const weight = data.product.quantity || "N/A"; 
                         
                         const externalProduct = {
-                            name: `${brand} - ${productName}`.substring(0, 30), // Keeps label clean
-                            price: parseFloat((Math.random() * (8.00 - 1.50) + 1.50).toFixed(2)) // Generates logical retail fallback pricing
+                            name: `${brand} - ${productName}`.substring(0, 25),
+                            weight: weight,
+                            price: Math.floor(Math.random() * (150 - 30) + 30) // logical INR fallback range
                         };
                         
                         triggerSuccessfulAdd(externalProduct);
                     } else {
-                        // Fallback fallback if barcode isn't logged internationally yet
-                        triggerSuccessfulAdd({ name: `Item No: #${barcode.slice(-6)}`, price: 1.99 });
+                        triggerSuccessfulAdd({ name: `Item No: #${barcode.slice(-5)}`, weight: "N/A", price: 50.00 });
                     }
                 } catch (error) {
                     console.error("API error:", error);
-                    triggerSuccessfulAdd({ name: `Scanned Code: ${barcode.slice(-5)}`, price: 0.99 });
+                    triggerSuccessfulAdd({ name: `Scanned Code: ${barcode.slice(-4)}`, weight: "N/A", price: 20.00 });
                 }
 
-                // Add a small delay before unlocking camera to avoid multi-scanning the same package
                 setTimeout(() => {
-                    isScanningPaused = false;
-                    badge.innerText = "● TRACKING SYSTEM ACTIVE";
-                    badge.style.backgroundColor = "#e6fffa";
-                    badge.style.color = "#00a389";
+                    if (!isReviewMode) {
+                        isScanningPaused = false;
+                        badge.innerText = "● TRACKING SYSTEM ACTIVE";
+                        badge.style.backgroundColor = "#e6fffa";
+                        badge.style.color = "#00a389";
+                    }
                 }, 1500);
             }
         }
@@ -146,11 +159,8 @@
             updateCartUserInterface();
         }
 
-        function onTrackingError(errorMessage) {
-            // Frame bypass logic loop
-        }
+        function onTrackingError(errorMessage) {}
 
-        // Update the Screen and Compute Totals
         function updateCartUserInterface() {
             const listContainer = document.getElementById("cart-items-list");
             listContainer.innerHTML = ""; 
@@ -159,24 +169,98 @@
 
             if (activeCart.length === 0) {
                 listContainer.innerHTML = '<p id="empty-cart-msg" style="color: #a0aec0; font-size: 13px; font-style: italic; text-align: center; margin: 15px 0;">No items scanned yet. Place item under downward lens.</p>';
-                document.getElementById("cart-total-display").innerText = "$0.00";
+                document.getElementById("cart-total-display").innerText = "₹0.00";
                 return;
             }
 
             activeCart.forEach((item) => {
                 runningSumTotal += item.price;
-
                 const itemRow = document.createElement("div");
-                itemRow.style.cssText = "display: flex; justify-content: space-between; margin-bottom: 10px; font-size: 14px; color: #4a5568; background: #f7fafc; padding: 8px 12px; border-radius: 6px; border-left: 3px solid #2b6cb0;";
-                itemRow.innerHTML = `<span>🛒 ${item.name}</span><span style="font-weight: bold; color: #2d3748;">$${item.price.toFixed(2)}</span>`;
+                itemRow.style.cssText = "display: flex; justify-content: space-between; margin-bottom: 8px; font-size: 13px; color: #4a5568; background: #f7fafc; padding: 6px 10px; border-radius: 6px; border-left: 3px solid #2b6cb0;";
+                // Added weight directly to the inline mini UI view
+                itemRow.innerHTML = `<span>🛒 ${item.name} (${item.weight})</span><span style="font-weight: bold; color: #2d3748;">₹${item.price.toFixed(2)}</span>`;
                 listContainer.appendChild(itemRow);
             });
 
-            document.getElementById("cart-total-display").innerText = `$${runningSumTotal.toFixed(2)}`;
+            document.getElementById("cart-total-display").innerText = `₹${runningSumTotal.toFixed(2)}`;
         }
 
-        // Anti-Pocket Detection (Page Visibility API)
+        // SWITCH VIEW OPERATION: Move to File Recheck Page
+        function goToReviewPage() {
+            if (activeCart.length === 0) {
+                alert("Your cart basket container is empty. Scan products before final processing.");
+                return;
+            }
+
+            isReviewMode = true;
+            
+            // Turn off camera hardware loop to save battery during review stage
+            if (html5QrcodeScanner) {
+                html5QrcodeScanner.pause();
+            }
+
+            // Hide Camera Scanner Panel and display the Custom Review List
+            document.getElementById("scanner-view").style.display = "none";
+            document.getElementById("review-view").style.display = "flex";
+
+            // Compile all items structurally into a clean check matrix
+            const reviewContainer = document.getElementById("review-items-table");
+            reviewContainer.innerHTML = "";
+
+            // Header labels
+            const tableHeader = document.createElement("div");
+            tableHeader.style.cssText = "display: flex; justify-content: space-between; font-weight: bold; font-size: 12px; color: #718096; padding-bottom: 8px; border-bottom: 1px solid #e2e8f0; margin-bottom: 8px;";
+            tableHeader.innerHTML = "<span>PRODUCT NAME & WEIGHT</span><span>RATE</span>";
+            reviewContainer.appendChild(tableHeader);
+
+            activeCart.forEach((item, index) => {
+                const row = document.createElement("div");
+                row.style.cssText = "display: flex; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid #edf2f7; font-size: 14px;";
+                row.innerHTML = `
+                    <div style="display: flex; flex-direction: column;">
+                        <span style="font-weight: bold; color: #2d3748;">${index + 1}. ${item.name}</span>
+                        <span style="font-size: 12px; color: #4a5568; margin-top: 2px;">📦 Weight: ${item.weight}</span>
+                    </div>
+                    <span style="font-weight: bold; color: #1a365d; align-self: center;">₹${item.price.toFixed(2)}</span>
+                `;
+                reviewContainer.appendChild(row);
+            });
+
+            // Re-bind Action button behavior to clear into final payment gateway processing execution
+            const ActionButton = document.getElementById("main-action-btn");
+            ActionButton.innerText = "Confirm & Make Payment";
+            ActionButton.style.backgroundColor = "#00a389"; 
+            ActionButton.setAttribute("onclick", "processFinalPayment()");
+        }
+
+        // NAVIGATE BACK TO SCAN STATE
+        function backToScanner() {
+            isReviewMode = false;
+            isScanningPaused = false;
+
+            document.getElementById("review-view").style.display = "none";
+            document.getElementById("scanner-view").style.display = "block";
+
+            // Restart hardware streaming lens loops safely
+            if (html5QrcodeScanner) {
+                html5QrcodeScanner.resume();
+            }
+
+            const ActionButton = document.getElementById("main-action-btn");
+            ActionButton.innerText = "Review Items & Checkout";
+            ActionButton.style.backgroundColor = "#1a365d";
+            ActionButton.setAttribute("onclick", "goToReviewPage()");
+            
+            const badge = document.getElementById("status-badge");
+            badge.innerText = "● TRACKING SYSTEM ACTIVE";
+            badge.style.backgroundColor = "#e6fffa";
+            badge.style.color = "#00a389";
+        }
+
+        // Anti-Pocket Detection 
         document.addEventListener("visibilitychange", function() {
+            if (isReviewMode) return; // ignore tracking locks if reviewing inventory lists
+            
             const lockView = document.getElementById("privacy-lock-notice");
             const badge = document.getElementById("status-badge");
 
@@ -185,33 +269,26 @@
                 badge.innerText = "● TRACKING SUSPENDED (SCREEN HIDDEN)";
                 badge.style.backgroundColor = "#feebc8";
                 badge.style.color = "#dd6b20";
-                badge.style.border = "1px solid #fbd38d";
                 
                 if(html5QrcodeScanner) html5QrcodeScanner.pause(); 
             } else {
                 setTimeout(() => {
-                    lockView.style.display = "none";
-                    badge.innerText = "● TRACKING SYSTEM ACTIVE";
-                    badge.style.backgroundColor = "#e6fffa";
-                    badge.style.color = "#00a389";
-                    badge.style.border = "1px solid #b2f5ea";
-                    
-                    if(html5QrcodeScanner) html5QrcodeScanner.resume(); 
+                    if(!isReviewMode) {
+                        lockView.style.display = "none";
+                        badge.innerText = "● TRACKING SYSTEM ACTIVE";
+                        badge.style.backgroundColor = "#e6fffa";
+                        badge.style.color = "#00a389";
+                        if(html5QrcodeScanner) html5QrcodeScanner.resume(); 
+                    }
                 }, 1000); 
             }
         });
 
-        // Checkout Payment Action
         function processFinalPayment() {
-            if (activeCart.length === 0) {
-                alert("Your cart basket container is empty. Scan products before final processing.");
-                return;
-            }
             alert(`Simulating Secure Web Payment Gateway...\nProcessing complete payment token for: ${document.getElementById("cart-total-display").innerText}\n\nSession validated. Generating exit verification token. Stream closed.`);
-            
             activeCart = [];
+            backToScanner();
             updateCartUserInterface();
-            document.getElementById("cart-items-list").innerHTML = '<p id="empty-cart-msg" style="color: #a0aec0; font-size: 13px; font-style: italic; text-align: center; margin: 15px 0;">Transaction Complete. Thank you.</p>';
         }
 
         window.addEventListener("DOMContentLoaded", initializeTrackingSystem);
