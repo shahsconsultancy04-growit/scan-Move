@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Core Web Tracker - Active Prototype</title>
+    <script src="https://unpkg.com/html5-qrcode"></script>
+</head>
+<body style="font-family: Arial, sans-serif; background-color: #f4f6f9; margin: 0; padding: 15px; display: flex; flex-direction: column; align-items: center;">
+
+    <div style="background-color: white; width: 100%; max-width: 400px; border-radius: 16px; box-shadow: 0 4px 12px rgba(0,0,0,0.1); padding: 20px; box-sizing: border-box; min-height: 90vh; display: flex; flex-direction: column; justify-content: space-between;">
+        
+        <div>
+            <div style="text-align: center; margin-bottom: 15px;">
+                <h2 style="color: #1a365d; margin: 0 0 5px 0; font-size: 20px; text-transform: uppercase; letter-spacing: 1px;">Core Web Tracker</h2>
+                <div id="status-badge" style="display: inline-block; background-color: #e6fffa; color: #00a389; padding: 4px 12px; border-radius: 20px; font-size: 11px; font-weight: bold; border: 1px solid #b2f5ea; transition: 0.3s;">
+                    ● TRACKING SYSTEM READY
+                </div>
+            </div>
+
+            <div style="position: relative; width: 100%; margin-bottom: 15px; border-radius: 12px; overflow: hidden; border: 2px solid #1a365d;">
+                <div id="interactive-reader" style="width: 100%; background: #1a202c;"></div>
+                <div id="privacy-lock-notice" style="display: none; position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: rgba(26, 32, 44, 0.95); color: #fc8181; font-weight: bold; flex-direction: column; justify-content: center; align-items: center; text-align: center; padding: 20px; box-sizing: border-box;">
+                    <div style="font-size: 40px; margin-bottom: 10px;">⚠️</div>
+                    <span>SESSION FROZEN</span>
+                    <small style="font-size: 12px; color: #a0aec0; margin-top: 8px; font-weight: normal;">Browser minimization or pocketing detected. Re-align cart phone handle to continue.</small>
+                </div>
+            </div>
+
+            <div>
+                <h3 style="color: #2d3748; font-size: 15px; margin: 0 0 10px 0; border-bottom: 2px solid #edf2f7; padding-bottom: 6px;">Active Cart Items</h3>
+                <div id="cart-items-list" style="max-height: 150px; overflow-y: auto; margin-bottom: 15px;">
+                    <p id="empty-cart-msg" style="color: #a0aec0; font-size: 13px; font-style: italic; text-align: center; margin: 15px 0;">No items scanned yet. Place item under downward lens.</p>
+                </div>
+            </div>
+        </div>
+
+        <div>
+            <div style="background-color: #f7fafc; padding: 15px; border-radius: 10px; margin-bottom: 15px; border: 1px solid #e2e8f0;">
+                <div style="display: flex; justify-content: space-between; align-items: center;">
+                    <span style="font-size: 13px; color: #718096; font-weight: bold; letter-spacing: 0.5px;">RUNNING TOTAL:</span>
+                    <span id="cart-total-display" style="font-size: 26px; color: #2b6cb0; font-weight: bold;">$0.00</span>
+                </div>
+            </div>
+
+            <button onclick="processFinalPayment()" style="width: 100%; background-color: #1a365d; color: white; border: none; padding: 15px; font-size: 16px; font-weight: bold; border-radius: 10px; cursor: pointer; shadow: 0 4px 6px rgba(0,0,0,0.05);">
+                Secure Checkout & Exit
+            </button>
+        </div>
+
+    </div>
+
+    <script>
+        // Local Mock Inventory Database Cache
+        const storeInventoryDB = {
+            "9310072001234": { name: "Premium Sandwich Bread", price: 3.49 },
+            "9300633451922": { name: "Organic Fruit Juice", price: 4.20 },
+            "1234567890128": { name: "Test Barcode Item", price: 1.00 },
+            
+            // YOUR REAL PRODUCT ADDED HERE:
+            "8904091129461": { name: "Candid Clotrimazole Powder", price: 2.50 }
+        };
+
+        let activeCart = [];
+        let html5QrcodeScanner = null;
+
+        // Initialize Hardware Lens Stream
+        function initializeTrackingSystem() {
+            const scannerConfig = { 
+                fps: 20, // Increased speed performance calculations
+                qrbox: function(viewfinderWidth, viewfinderHeight) {
+                    // Optimized target layout dimensions for linear product boxes
+                    return { width: Math.floor(viewfinderWidth * 0.85), height: Math.floor(viewfinderHeight * 0.5) };
+                }
+            };
+
+            html5QrcodeScanner = new Html5Qrcode("interactive-reader");
+            
+            // Start the camera
+            html5QrcodeScanner.start(
+                { facingMode: "environment" }, 
+                scannerConfig,
+                onItemTrackedSuccess,
+                onTrackingError
+            ).catch(err => {
+                console.error("Camera tracking initial connection error:", err);
+                document.getElementById("status-badge").innerText = "⚠️ HARDWARE INITIALIZATION ERROR";
+                document.getElementById("status-badge").style.backgroundColor = "#fff5f5";
+                document.getElementById("status-badge").style.color = "#e53e3e";
+            });
+        }
+
+        // Action When Item Barcode Breaks the Viewport Lens Boundary
+        function onItemTrackedSuccess(decodedText, decodedResult) {
+            const barcode = decodedText.trim();
+            
+            if (storeInventoryDB[barcode]) {
+                const scannedProduct = storeInventoryDB[barcode];
+                activeCart.push(scannedProduct);
+                
+                if (navigator.vibrate) navigator.vibrate(150);
+                
+                updateCartUserInterface();
+            } else {
+                console.log(`Barcode scanned: ${barcode} - Item details missing from system store table.`);
+            }
+        }
+
+        function onTrackingError(errorMessage) {
+            // Frame bypass logic loop
+        }
+
+        // Update the Screen and Compute Totals
+        function updateCartUserInterface() {
+            const listContainer = document.getElementById("cart-items-list");
+            const emptyMsg = document.getElementById("empty-cart-msg");
+            
+            if (emptyMsg) emptyMsg.remove();
+            listContainer.innerHTML = ""; 
+
+            let runningSumTotal = 0;
+
+            activeCart.forEach((item) => {
+                runningSumTotal += item.price;
+
+                const itemRow = document.createElement("div");
+                itemRow.style.cssText = "display: flex; justify-content: space-between; margin-bottom: 10px; font-size: 14px; color: #4a5568; background: #f7fafc; padding: 8px 12px; border-radius: 6px; border-left: 3px solid #2b6cb0;";
+                itemRow.innerHTML = `<span>🛒 ${item.name}</span><span style="font-weight: bold; color: #2d3748;">$${item.price.toFixed(2)}</span>`;
+                listContainer.appendChild(itemRow);
+            });
+
+            document.getElementById("cart-total-display").innerText = `$${runningSumTotal.toFixed(2)}`;
+        }
+
+        // STRICT SECURITY ENFORCEMENT: Anti-Pocket Detection (Page Visibility API)
+        document.addEventListener("visibilitychange", function() {
+            const lockView = document.getElementById("privacy-lock-notice");
+            const badge = document.getElementById("status-badge");
+
+            if (document.hidden) {
+                lockView.style.display = "flex";
+                badge.innerText = "● TRACKING SUSPENDED (SCREEN HIDDEN)";
+                badge.style.backgroundColor = "#feebc8";
+                badge.style.color = "#dd6b20";
+                badge.style.border = "1px solid #fbd38d";
+                
+                if(html5QrcodeScanner) {
+                    html5QrcodeScanner.pause(); 
+                }
+            } else {
+                setTimeout(() => {
+                    lockView.style.display = "none";
+                    badge.innerText = "● TRACKING SYSTEM ACTIVE";
+                    badge.style.backgroundColor = "#e6fffa";
+                    badge.style.color = "#00a389";
+                    badge.style.border = "1px solid #b2f5ea";
+                    
+                    if(html5QrcodeScanner) {
+                        html5QrcodeScanner.resume(); 
+                    }
+                }, 1000); 
+            }
+        });
+
+        // Checkout Payment Action
+        function processFinalPayment() {
+            if (activeCart.length === 0) {
+                alert("Your cart basket container is empty. Scan products before final processing.");
+                return;
+            }
+            alert(`Simulating Secure Web Payment Gateway...\nProcessing complete payment token for: ${document.getElementById("cart-total-display").innerText}\n\nSession validated. Generating exit verification token. Stream closed.`);
+            
+            activeCart = [];
+            updateCartUserInterface();
+            document.getElementById("cart-items-list").innerHTML = '<p id="empty-cart-msg" style="color: #a0aec0; font-size: 13px; font-style: italic; text-align: center; margin: 15px 0;">Transaction Complete. Thank you.</p>';
+        }
+
+        window.addEventListener("DOMContentLoaded", initializeTrackingSystem);
+    </script>
+</body>
+</html>
